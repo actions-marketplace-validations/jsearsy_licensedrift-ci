@@ -462,7 +462,7 @@
       <div class="pill">Anti-AI Rider &amp; MITNC-1.0 Guard</div>
       <h1>Catch Silent OSS License Drift &amp; <code>MITNC-1.0</code> Before Merge</h1>
       <p>
-        Paste your <code>package-lock.json</code>, <code>Cargo.lock</code>, <code>requirements.txt</code>, or <code>go.mod</code> to detect
+        Paste your <code>package-lock.json</code>, <code>pnpm-lock.yaml</code>, <code>yarn.lock</code>, <code>uv.lock</code>, <code>Cargo.lock</code>, <code>requirements.txt</code>, or <code>go.mod</code> to detect
         "MIT + NO CLAUDE" riders, LLM/coding-agent bans, <code>SSPL-1.0</code>, <code>BSL-1.1</code>, <code>NOASSERTION</code>, GPLv3 &sect;7,
         and Apache Category-X violations with instant auto-pinning fixes.
       </p>
@@ -493,6 +493,9 @@
               <option value="">Auto-detect</option>
               <option value="package-lock.json">package-lock.json (v2/v3)</option>
               <option value="package.json">package.json</option>
+              <option value="pnpm-lock.yaml">pnpm-lock.yaml (v6/v9)</option>
+              <option value="yarn.lock">yarn.lock (Classic / Berry)</option>
+              <option value="uv.lock">uv.lock (Python uv)</option>
               <option value="Cargo.lock">Cargo.lock (TOML)</option>
               <option value="requirements.txt">requirements.txt</option>
               <option value="go.mod">go.mod</option>
@@ -510,7 +513,7 @@
         </div>
 
         <label class="field-label" for="lockfileInput">Lockfile / License Content</label>
-        <textarea id="lockfileInput" placeholder="Paste package-lock.json, Cargo.lock, requirements.txt, go.mod, or raw LICENSE text here..."></textarea>
+        <textarea id="lockfileInput" placeholder="Paste package-lock.json, pnpm-lock.yaml, yarn.lock, uv.lock, Cargo.lock, requirements.txt, go.mod, or raw LICENSE text here..."></textarea>
 
         <div class="scan-footer">
           <span id="fileMeta" style="font-size:0.8rem;color:var(--text-muted);">Zero-retention scan • Runs in-memory</span>

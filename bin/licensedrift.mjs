@@ -28,7 +28,7 @@ Usage:
   licensedrift --demo <mitnc-npm|cargo-drift|python-bsl|go-mod> [options]
 
 Options:
-  -f, --file <path>            Lockfile or manifest path (package-lock.json, package.json, Cargo.lock, requirements.txt, go.mod)
+  -f, --file <path>            Lockfile or manifest path (package-lock.json, package.json, pnpm-lock.yaml, yarn.lock, uv.lock, Cargo.lock, requirements.txt, go.mod)
   -b, --baseline <path>        Optional baseline lockfile to detect silent license drift
       --format <type>          Output format: text | json | markdown (default: text)
       --fail-on <level>        Exit code 1 threshold: critical | high | warn | none (default: critical)

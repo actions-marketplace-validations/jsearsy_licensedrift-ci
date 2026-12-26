@@ -160,9 +160,76 @@ replace github.com/hashicorp/vault => github.com/hashicorp/vault v1.14.1
 
 test('auto-detects formats and throws descriptive errors on malformed JSON', () => {
   assert.equal(detectLockfileFormat('[[package]]\nname = "a"', ''), 'Cargo.lock');
+  assert.equal(detectLockfileFormat('version = 1\nrequires-python = ">=3.11"\n[[package]]\nname = "fastapi"', ''), 'uv.lock');
+  assert.equal(detectLockfileFormat("lockfileVersion: '9.0'\npackages:\n  lodash@4.17.21:\n", ''), 'pnpm-lock.yaml');
+  assert.equal(detectLockfileFormat('# yarn lockfile v1\nlodash@^4.17.21:\n  version "4.17.21"\n', ''), 'yarn.lock');
   assert.equal(detectLockfileFormat('module example.com/x\ngo 1.22\n', ''), 'go.mod');
   assert.equal(detectLockfileFormat('fastapi==0.115.0\n', ''), 'requirements.txt');
   assert.equal(detectLockfileFormat('{"lockfileVersion":3,"packages":{}}', ''), 'package-lock.json');
 
   assert.throws(() => parseLockfile('{ bad json', { filename: 'package-lock.json' }), /Invalid JSON/);
+});
+
+test('parses pnpm-lock.yaml (v6 & v9), yarn.lock (Classic & Berry), and uv.lock', () => {
+  const pnpm = `lockfileVersion: '9.0'
+packages:
+  lodash@4.17.21:
+    resolution: {integrity: sha512-xxx}
+    license: MIT
+  '@scope/ai-kit@2.0.0':
+    dev: true
+    license: MITNC-1.0
+  /express@4.21.2(supports-color@7.2.0):
+    resolution: {integrity: sha512-yyy}
+`;
+  const pRes = parseLockfile(pnpm, { filename: 'pnpm-lock.yaml' });
+  assert.equal(pRes.format, 'pnpm-lock.yaml');
+  assert.equal(pRes.ecosystem, 'npm');
+  assert.equal(pRes.packages.length, 3);
+  assert.equal(pRes.packages[1].name, '@scope/ai-kit');
+  assert.equal(pRes.packages[1].version, '2.0.0');
+  assert.equal(pRes.packages[1].license, 'MITNC-1.0');
+  assert.equal(pRes.packages[1].dev, true);
+  assert.equal(pRes.packages[2].name, 'express');
+  assert.equal(pRes.packages[2].version, '4.21.2');
+
+  const yarn = `# yarn lockfile v1
+"lodash@^4.17.21", lodash@~4.17.0:
+  version "4.17.21"
+  resolved "https://registry.yarnpkg.com/lodash/-/lodash-4.17.21.tgz"
+
+"@scope/guard@npm:^1.4.0":
+  version: 1.4.2
+  license: SSPL-1.0
+`;
+  const yRes = parseLockfile(yarn, { filename: 'yarn.lock' });
+  assert.equal(yRes.format, 'yarn.lock');
+  assert.equal(yRes.packages.length, 2);
+  assert.equal(yRes.packages[0].name, 'lodash');
+  assert.equal(yRes.packages[0].version, '4.17.21');
+  assert.equal(yRes.packages[1].name, '@scope/guard');
+  assert.equal(yRes.packages[1].version, '1.4.2');
+  assert.equal(yRes.packages[1].license, 'SSPL-1.0');
+
+  const uv = `version = 1
+requires-python = ">=3.12"
+
+[[package]]
+name = "fastapi"
+version = "0.115.6"
+# license: MIT
+
+[[package]]
+name = "mongo-tool"
+version = "2.1.0"
+license = "SSPL-1.0"
+`;
+  const uRes = parseLockfile(uv, { filename: 'uv.lock' });
+  assert.equal(uRes.format, 'uv.lock');
+  assert.equal(uRes.ecosystem, 'pypi');
+  assert.equal(uRes.packages.length, 2);
+  assert.equal(uRes.packages[0].name, 'fastapi');
+  assert.equal(uRes.packages[0].license, 'MIT');
+  assert.equal(uRes.packages[1].name, 'mongo-tool');
+  assert.equal(uRes.packages[1].license, 'SSPL-1.0');
 });

@@ -502,6 +502,245 @@ export function parseGoMod(content, filename = 'go.mod') {
 }
 
 /**
+ * Parse pnpm-lock.yaml (v6 and v9 `packages:` / `snapshots:` entries).
+ * Supports both `/pkg@1.2.3:` (v6) and `pkg@1.2.3:` / `'@scope/pkg@1.2.3':` (v9) formats.
+ */
+export function parsePnpmLock(content, filename = 'pnpm-lock.yaml') {
+  const lines = String(content || '').split(/\r?\n/);
+  const packages = [];
+  const seen = new Set();
+  let inPackages = false;
+  let currentPkg = null;
+
+  const parsePnpmKey = (rawKey) => {
+    let key = rawKey.trim().replace(/^['"]|['"]$/g, '');
+    if (key.startsWith('/')) key = key.slice(1);
+    // Strip peer dependency suffix like `(react@18.2.0)` or `_react@18.2.0`
+    const parenIdx = key.indexOf('(');
+    if (parenIdx !== -1) key = key.slice(0, parenIdx);
+    const atIdx = key.lastIndexOf('@');
+    if (atIdx <= 0) return null;
+    const name = key.slice(0, atIdx).trim();
+    const version = key.slice(atIdx + 1).split('_')[0].trim();
+    if (!name || !version) return null;
+    return { name, version };
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+
+    // Top-level YAML section header (no leading indentation)
+    if (!line.startsWith(' ') && !line.startsWith('\t')) {
+      inPackages = trimmed === 'packages:' || trimmed === 'snapshots:';
+      currentPkg = null;
+      continue;
+    }
+
+    if (!inPackages) continue;
+
+    // 2-space indented package entry under packages:/snapshots:
+    const entryMatch = line.match(/^  (['"]?[^:\s][^:]*['"]?):\s*$/);
+    if (entryMatch) {
+      const parsed = parsePnpmKey(entryMatch[1]);
+      if (parsed) {
+        const dedupeKey = `${parsed.name}@${parsed.version}`;
+        if (!seen.has(dedupeKey)) {
+          seen.add(dedupeKey);
+          currentPkg = {
+            name: parsed.name,
+            version: parsed.version,
+            ecosystem: 'npm',
+            license: '',
+            licenseText: '',
+            dev: false,
+            line: i + 1,
+            sourceFile: filename,
+          };
+          packages.push(currentPkg);
+        } else {
+          currentPkg = null;
+        }
+      } else {
+        currentPkg = null;
+      }
+      continue;
+    }
+
+    // Optional inline metadata under a package block (e.g., dev: true, license: MIT)
+    if (currentPkg && /^    \w/.test(line)) {
+      const devMatch = trimmed.match(/^dev:\s*(true|false)$/i);
+      if (devMatch) {
+        currentPkg.dev = devMatch[1].toLowerCase() === 'true';
+      }
+      const licMatch = trimmed.match(/^license:\s*['"]?(.+?)['"]?$/i);
+      if (licMatch) {
+        currentPkg.license = licMatch[1].trim();
+      }
+    }
+  }
+
+  return {
+    format: 'pnpm-lock.yaml',
+    ecosystem: 'npm',
+    projectName: '',
+    projectLicense: '',
+    packages,
+  };
+}
+
+/**
+ * Parse yarn.lock (Yarn Classic v1 and Yarn Berry v2+/v4 YAML format).
+ */
+export function parseYarnLock(content, filename = 'yarn.lock') {
+  const lines = String(content || '').split(/\r?\n/);
+  const packages = [];
+  const seen = new Set();
+  let currentName = null;
+  let currentLine = 1;
+  let currentVersion = '';
+  let currentLicense = '';
+
+  const extractYarnPkgName = (header) => {
+    const firstSpec = header.split(',')[0].trim().replace(/^['"]|['"]$/g, '');
+    // Berry format: "lodash@npm:^4.17.21" or "@scope/pkg@npm:^1.0.0"
+    const berryMatch = firstSpec.match(/^(@?[^@]+)@[^:]+:/);
+    if (berryMatch) return berryMatch[1].trim();
+    // Classic format: "lodash@^4.17.21" or "@scope/pkg@^1.0.0"
+    const lastAt = firstSpec.lastIndexOf('@');
+    if (lastAt > 0) return firstSpec.slice(0, lastAt).trim();
+    return null;
+  };
+
+  const flush = () => {
+    if (!currentName || !currentVersion) return;
+    const dedupeKey = `${currentName}@${currentVersion}`;
+    if (!seen.has(dedupeKey)) {
+      seen.add(dedupeKey);
+      packages.push({
+        name: currentName,
+        version: currentVersion,
+        ecosystem: 'npm',
+        license: currentLicense,
+        licenseText: '',
+        dev: false,
+        line: currentLine,
+        sourceFile: filename,
+      });
+    }
+    currentName = null;
+    currentVersion = '';
+    currentLicense = '';
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+
+    // Top-level package block header
+    if (!line.startsWith(' ') && !line.startsWith('\t') && trimmed.endsWith(':')) {
+      flush();
+      const rawHeader = trimmed.slice(0, -1).trim();
+      if (rawHeader === '__metadata') continue;
+      currentName = extractYarnPkgName(rawHeader);
+      currentLine = i + 1;
+      continue;
+    }
+
+    if (!currentName) continue;
+
+    // Both Classic (`version "1.2.3"`) and Berry (`version: 1.2.3`)
+    const verMatch = trimmed.match(/^version[:\s]+['"]?([^'"]+)['"]?$/);
+    if (verMatch) {
+      currentVersion = verMatch[1].trim();
+      continue;
+    }
+    const licMatch = trimmed.match(/^license[:\s]+['"]?([^'"]+)['"]?$/i);
+    if (licMatch) {
+      currentLicense = licMatch[1].trim();
+    }
+  }
+  flush();
+
+  return {
+    format: 'yarn.lock',
+    ecosystem: 'npm',
+    projectName: '',
+    projectLicense: '',
+    packages,
+  };
+}
+
+/**
+ * Parse Python uv.lock (TOML `[[package]]` blocks with `name`, `version`, optional license comments).
+ */
+export function parseUvLock(content, filename = 'uv.lock') {
+  const lines = String(content || '').split(/\r?\n/);
+  const packages = [];
+  let current = null;
+
+  const flush = () => {
+    if (current && current.name) {
+      packages.push(current);
+    }
+    current = null;
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (trimmed === '[[package]]') {
+      flush();
+      current = {
+        name: '',
+        version: 'unknown',
+        ecosystem: 'pypi',
+        license: '',
+        licenseText: '',
+        dev: false,
+        line: i + 1,
+        sourceFile: filename,
+      };
+      continue;
+    }
+    if (!current) continue;
+    if (trimmed.startsWith('[[') && trimmed !== '[[package]]') {
+      // Nested array table like [[package.wheels]] — keep current package active for metadata
+      continue;
+    }
+    if (trimmed.startsWith('[') && !trimmed.startsWith('[package.')) {
+      flush();
+      continue;
+    }
+
+    const nameMatch = trimmed.match(/^name\s*=\s*"([^"]+)"/);
+    if (nameMatch && !current.name) {
+      current.name = nameMatch[1].trim();
+      continue;
+    }
+    const verMatch = trimmed.match(/^version\s*=\s*"([^"]+)"/);
+    if (verMatch && current.version === 'unknown') {
+      current.version = verMatch[1].trim();
+      continue;
+    }
+    const licMatch = trimmed.match(/^license\s*=\s*"([^"]+)"/) || trimmed.match(/^#\s*license:\s*(.+)$/i);
+    if (licMatch) {
+      current.license = licMatch[1].trim();
+    }
+  }
+  flush();
+
+  return {
+    format: 'uv.lock',
+    ecosystem: 'pypi',
+    projectName: '',
+    projectLicense: '',
+    packages,
+  };
+}
+
+/**
  * Auto-detect lockfile format from filename and/or content.
  */
 export function detectLockfileFormat(content, filename = '') {
@@ -509,6 +748,9 @@ export function detectLockfileFormat(content, filename = '') {
 
   if (lower === 'package-lock.json' || lower === 'npm-shrinkwrap.json') return 'package-lock.json';
   if (lower === 'package.json') return 'package.json';
+  if (lower === 'pnpm-lock.yaml' || lower === 'pnpm-lock.yml') return 'pnpm-lock.yaml';
+  if (lower === 'yarn.lock') return 'yarn.lock';
+  if (lower === 'uv.lock') return 'uv.lock';
   if (lower === 'cargo.lock') return 'Cargo.lock';
   if (lower === 'go.mod') return 'go.mod';
   if (lower.includes('requirements') && lower.endsWith('.txt')) return 'requirements.txt';
@@ -526,7 +768,12 @@ export function detectLockfileFormat(content, filename = '') {
     }
   }
 
-  if (/\[\[package\]\]/.test(trimmed)) return 'Cargo.lock';
+  if (/^lockfileVersion:\s*['"]?\d/m.test(trimmed)) return 'pnpm-lock.yaml';
+  if (/yarn lockfile v1/i.test(trimmed) || /^__metadata:\s*$/m.test(trimmed)) return 'yarn.lock';
+  if (/\[\[package\]\]/.test(trimmed)) {
+    if (/requires-python\s*=|sdist\s*=|wheels\s*=/i.test(trimmed)) return 'uv.lock';
+    return 'Cargo.lock';
+  }
   if (/^module\s+\S+/m.test(trimmed) && (/\brequire\b/.test(trimmed) || /^go\s+\d+\.\d+/m.test(trimmed))) {
     return 'go.mod';
   }
@@ -545,6 +792,13 @@ export function parseLockfile(content, options = {}) {
       return parsePackageLock(content, filename || 'package-lock.json');
     case 'package.json':
       return parsePackageJson(content, filename || 'package.json');
+    case 'pnpm-lock.yaml':
+    case 'pnpm-lock.yml':
+      return parsePnpmLock(content, filename || 'pnpm-lock.yaml');
+    case 'yarn.lock':
+      return parseYarnLock(content, filename || 'yarn.lock');
+    case 'uv.lock':
+      return parseUvLock(content, filename || 'uv.lock');
     case 'Cargo.lock':
     case 'cargo.lock':
       return parseCargoLock(content, filename || 'Cargo.lock');

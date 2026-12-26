@@ -1,6 +1,6 @@
 {
   "name": "licensedrift-ci",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Anti-AI OSS License-Drift & MITNC-1.0 GitHub Marketplace App, CLI, Action, and Instant Web Scanner.",
   "type": "module",
   "engines": {

@@ -14,6 +14,9 @@ import { SEVERITY } from './detectors.mjs';
 const SUPPORTED_LOCKFILE_PATTERNS = [
   /(?:^|\/)package-lock\.json$/i,
   /(?:^|\/)package\.json$/i,
+  /(?:^|\/)pnpm-lock\.ya?ml$/i,
+  /(?:^|\/)yarn\.lock$/i,
+  /(?:^|\/)uv\.lock$/i,
   /(?:^|\/)Cargo\.lock$/i,
   /(?:^|\/)requirements(?:[-_.][a-z0-9]+)?\.txt$/i,
   /(?:^|\/)go\.mod$/i,
