@@ -1,0 +1,112 @@
+name: 'LicenseDrift CI — Anti-AI & MITNC-1.0 Guard'
+description: 'Block MITNC-1.0 ("MIT + NO CLAUDE"), anti-AI license riders, SSPL/BSL/AGPL drift & GPLv3/Apache-X conflicts in PRs.'
+author: 'jsearsy'
+branding:
+  icon: 'shield'
+  color: 'red'
+
+inputs:
+  file:
+    description: 'Path to lockfile or manifest (package-lock.json, package.json, Cargo.lock, requirements.txt, go.mod)'
+    required: true
+    default: 'package-lock.json'
+  baseline:
+    description: 'Optional baseline lockfile path to detect silent license transitions'
+    required: false
+    default: ''
+  fail-on:
+    description: 'Minimum severity to fail CI: critical | high | warn | none'
+    required: false
+    default: 'critical'
+  policy:
+    description: 'Policy profile: default | apache-cat-x | gplv3-strict'
+    required: false
+    default: 'default'
+  project-license:
+    description: 'Override project SPDX license for compatibility conflict checks (e.g. Apache-2.0, GPL-3.0-only)'
+    required: false
+    default: ''
+  lookup:
+    description: 'Enable live registry metadata lookups (deps.dev / npm / crates.io / PyPI)'
+    required: false
+    default: 'false'
+
+outputs:
+  status:
+    description: 'Overall scan status (PASS, WARN, or FAIL)'
+    value: ${{ steps.scan.outputs.status }}
+  critical-count:
+    description: 'Count of CRITICAL_DRIFT findings (MITNC-1.0, anti-AI riders, silent drift)'
+    value: ${{ steps.scan.outputs.critical_count }}
+  high-count:
+    description: 'Count of HIGH_POLICY_BLOCK findings (SSPL, BSL, Elastic-2.0, Commons-Clause, AGPL)'
+    value: ${{ steps.scan.outputs.high_count }}
+  warn-count:
+    description: 'Count of WARN_CUSTOM_TEXT / NOASSERTION findings'
+    value: ${{ steps.scan.outputs.warn_count }}
+  report-path:
+    description: 'Path to full JSON scan report'
+    value: ${{ steps.scan.outputs.report_path }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run LicenseDrift CI Scan
+      id: scan
+      shell: bash
+      env:
+        LD_FILE: ${{ inputs.file }}
+        LD_BASELINE: ${{ inputs.baseline }}
+        LD_FAIL_ON: ${{ inputs.fail-on }}
+        LD_POLICY: ${{ inputs.policy }}
+        LD_PROJECT_LICENSE: ${{ inputs.project-license }}
+        LD_LOOKUP: ${{ inputs.lookup }}
+        LD_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -uo pipefail
+        REPORT_FILE="${RUNNER_TEMP:-/tmp}/licensedrift-report.json"
+
+        ARGS=(
+          "--file" "${LD_FILE}"
+          "--fail-on" "${LD_FAIL_ON}"
+          "--policy" "${LD_POLICY}"
+          "--format" "json"
+          "--github-annotations"
+        )
+
+        if [ -n "${LD_BASELINE}" ]; then
+          ARGS+=("--baseline" "${LD_BASELINE}")
+        fi
+        if [ -n "${LD_PROJECT_LICENSE}" ]; then
+          ARGS+=("--project-license" "${LD_PROJECT_LICENSE}")
+        fi
+        if [ "${LD_LOOKUP}" = "true" ]; then
+          ARGS+=("--lookup")
+        fi
+
+        set +e
+        node "${LD_ACTION_PATH}/bin/licensedrift.mjs" "${ARGS[@]}" > "${REPORT_FILE}"
+        EXIT_CODE=$?
+        set -e
+
+        node -e '
+          const fs = require("node:fs");
+          const raw = fs.readFileSync(process.argv[1], "utf8");
+          const jsonStart = raw.indexOf("{");
+          const jsonEnd = raw.lastIndexOf("}");
+          if (jsonStart === -1 || jsonEnd === -1) process.exit(0);
+          const report = JSON.parse(raw.slice(jsonStart, jsonEnd + 1));
+          const out = process.env.GITHUB_OUTPUT;
+          if (out) {
+            fs.appendFileSync(out, `status=${report.status}\n`);
+            fs.appendFileSync(out, `critical_count=${report.summary.criticalCount}\n`);
+            fs.appendFileSync(out, `high_count=${report.summary.highCount}\n`);
+            fs.appendFileSync(out, `warn_count=${report.summary.warnCount}\n`);
+            fs.appendFileSync(out, `report_path=${process.argv[1]}\n`);
+          }
+        ' "${REPORT_FILE}"
+
+        # Print human-readable summary to logs
+        node "${LD_ACTION_PATH}/bin/licensedrift.mjs" --file "${LD_FILE}" --policy "${LD_POLICY}" --fail-on none --format text
+
+        exit "${EXIT_CODE}"
